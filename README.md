@@ -19,6 +19,13 @@ current filesystem, and the one-minute load average. RAM and disk pills turn
 yellow below 15% free and red below 5%; load turns yellow above 5 and red above
 10. They work on Linux, Termux, and macOS without additional dependencies.
 
+Interactive Zsh starts three independent background checks when the pills
+are enabled. Each shell caches readings in memory. Once five seconds have
+passed, the next prompt starts another refresh. Results appear on a later
+prompt, so the first prompt may have no readings. Changing directories
+hides the old disk percentage until the new check finishes. Run
+`exec zsh` after upgrading to load the prompt hook.
+
 ## Contents
 
 - [Prompt controls](#prompt-controls)

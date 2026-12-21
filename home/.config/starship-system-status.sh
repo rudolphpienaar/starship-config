@@ -2,6 +2,9 @@
 # Managed by this repository.
 # Print compact system values for Starship's status pills.
 
+# Avoid searching network-mounted PATH entries for awk and df on each prompt.
+PATH=/usr/bin:/bin:$PATH
+
 human_bytes() {
   awk -v bytes="$1" 'BEGIN {
     split("B KiB MiB GiB TiB", units, " ")
@@ -18,14 +21,17 @@ human_bytes() {
 
 ram_values() {
   if [ -r /proc/meminfo ]; then
-    awk '
-      /^MemTotal:/ { total = $2 }
-      /^MemAvailable:/ { available = $2 }
-      END {
-        if (available && total) printf "%.0f %.0f\n", available * 1024, total * 1024
-        else exit 1
-      }
-    ' /proc/meminfo
+    total=
+    available=
+    while read -r key amount units; do
+      case $key in
+        MemTotal:) total=$amount ;;
+        MemAvailable:) available=$amount ;;
+      esac
+      [ -n "$total" ] && [ -n "$available" ] && break
+    done < /proc/meminfo
+    [ -n "$total" ] && [ -n "$available" ] || return 1
+    printf '%s %s\n' "$((available * 1024))" "$((total * 1024))"
     return
   fi
 
@@ -64,7 +70,8 @@ free_disk_value() {
 
 load_value() {
   if [ -r /proc/loadavg ]; then
-    awk '{ print $1; exit }' /proc/loadavg
+    read -r average rest < /proc/loadavg || return 1
+    printf '%s\n' "$average"
     return
   fi
 
@@ -76,47 +83,46 @@ load_value() {
   return 1
 }
 
-matches_state() {
-  value=$1
-  metric=$2
-  state=$3
-  awk -v value="$value" -v metric="$metric" -v state="$state" 'BEGIN {
-    if (metric == "load") {
-      if (state == "red") exit !(value > 10)
-      if (state == "yellow") exit !(value > 5 && value <= 10)
-      exit !(value <= 5)
-    }
-    if (state == "red") exit !(value < 5)
-    if (state == "yellow") exit !(value >= 5 && value < 15)
-    exit !(value >= 15)
-  }'
-}
-
-case ${1:-} in
+# Sample once so the color and displayed value always agree.
+request=${1:-}
+mode=${2:-}
+metric=${request%-state}
+case $metric in
   ram)
     values=$(ram_values) || exit 1
-    set -- $values
-    printf '%s/%s\n' "$(human_bytes "$1")" "$(human_bytes "$2")"
+    value=${values% *}
+    total=${values#* }
     ;;
-  ram-state)
-    requested_state=${2:-}
-    values=$(ram_values) || exit 1
-    set -- $values
-    ram_percent=$(awk -v available="$1" -v total="$2" 'BEGIN { print available * 100 / total }')
-    matches_state "$ram_percent" ram "$requested_state"
-    ;;
-  disk)
-    disk_percent=$(free_disk_value) || exit 1
-    printf '%s\n' "$disk_percent"
-    ;;
-  disk-state)
-    disk_percent=$(free_disk_value) || exit 1
-    matches_state "$disk_percent" disk "${2:-}"
-    ;;
-  load) load_value ;;
-  load-state)
-    load_average=$(load_value) || exit 1
-    matches_state "$load_average" load "${2:-}"
-    ;;
+  disk) value=$(free_disk_value) || exit 1 ;;
+  load) value=$(load_value) || exit 1 ;;
   *) exit 2 ;;
 esac
+[ -n "$value" ] || exit 1
+
+state=$(awk -v total="${total:-}" -v value="$value" -v metric="$metric" 'BEGIN {
+  if (metric == "ram") {
+    if (total <= 0) exit 1
+    value = value * 100 / total
+  }
+  if (metric == "load")
+    print (value > 10 ? "red" : value > 5 ? "yellow" : "normal")
+  else
+    print (value < 5 ? "red" : value < 15 ? "yellow" : "normal")
+}') || exit 1
+
+case $request in
+  *-state) [ "$state" = "$mode" ]; exit $? ;;
+esac
+if [ "$metric" = ram ]; then
+  value="$(human_bytes "$value")/$(human_bytes "$total")"
+fi
+if [ "$mode" = sample ]; then
+  case $state in
+    normal) color=OK ;;
+    yellow) color=WARN ;;
+    red) color=CRIT ;;
+  esac
+  printf '%s %s\n' "$color" "$value"
+else
+  printf '%s\n' "$value"
+fi
