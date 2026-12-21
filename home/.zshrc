@@ -138,3 +138,7 @@ elif command -v starship >/dev/null 2>&1; then
   eval "$(starship init zsh)"
 fi
 unset _starship_runtime_file
+
+# Per-machine additions, kept out of this repo: ~/.zshrc.local runs last, so it
+# can set PATH after nvm (for example a local node ahead of an NFS one).
+[[ -f ~/.zshrc.local ]] && source ~/.zshrc.local
